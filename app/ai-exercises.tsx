@@ -5,16 +5,21 @@
 // Firebase ID token. The app holds no AI keys and never calls an AI provider.
 // The server enforces the 16+ consent, 5 answer checks per day and the shared
 // daily budget; this screen only explains them.
+//
+// Answers may be typed in Latin letters. Before checking, the server reads them as
+// Cyrillic WITHOUT correcting anything and the learner confirms ("Did you mean");
+// only the confirmed Cyrillic is graded, and Latin spelling is never a mistake.
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar,
-  ActivityIndicator, ScrollView, Platform, TextInput, KeyboardAvoidingView,
+  ActivityIndicator, ScrollView, Platform, TextInput, KeyboardAvoidingView, Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useLanguage } from '../utils/i18n';
 import { api, errorKey } from '../utils/api';
+import { looksLatin, useScriptPrefs } from '../utils/scripts';
 
 const PRIVACY_URL = 'https://tuibekovsanzhar.github.io/kazakh-learning-app/privacy-policy.html';
 
@@ -24,7 +29,8 @@ const LEVELS = ['beginner', 'intermediate'] as const;
 type Status = { consented: boolean; checksUsedToday: number; checksAllowed: number; available: boolean };
 type Item = { prompt: string; answer: string; answerLatin: string };
 type ExerciseSet = { id: string; items: Item[]; reviewed: boolean };
-type Correction = { said: string; corrected: string; explanation: string; confidence: 'high' | 'medium' | 'low' };
+type Correction = { said: string; corrected: string; saidLatin?: string; correctedLatin?: string; explanation: string; confidence: 'high' | 'medium' | 'low' };
+type Reading = { typed: string; cyrillic: string; latin: string; unsure: boolean };
 type CheckResult = { verdict: 'correct' | 'almost' | 'wrong'; corrections: Correction[]; comment: string; answer: string; answerLatin: string; checksLeft: number };
 
 export default function AIExercisesScreen() {
@@ -44,6 +50,9 @@ export default function AIExercisesScreen() {
   const [checking, setChecking] = useState<number | null>(null);
   const [reporting, setReporting] = useState<number | null>(null);
   const [reported, setReported] = useState<Record<number, boolean>>({});
+  const { inputScript, showScript } = useScriptPrefs();
+  const [dym, setDym] = useState<{ index: number; reading: Reading } | null>(null);
+  const [typedLatin, setTypedLatin] = useState<Record<number, boolean>>({});
 
   const loadStatus = useCallback(async () => {
     setError('');
@@ -71,6 +80,7 @@ export default function AIExercisesScreen() {
       setResults({});
       setRevealed({});
       setReported({});
+      setTypedLatin({});
     } catch (e) {
       setError(t(errorKey(e)));
     } finally {
@@ -78,14 +88,30 @@ export default function AIExercisesScreen() {
     }
   };
 
+  // Typed in Latin letters: ask the server how it reads (free, not one of the checks), then let the learner confirm.
   const check = async (index: number) => {
     const text = (answers[index] ?? '').trim();
     if (!set || !text || checking !== null) return;
+    if (!looksLatin(text, inputScript)) return runCheck(index, text);
     setChecking(index);
     setError('');
     try {
-      const r: CheckResult = await api.checkExercise(set.id, index, text, lang);
+      setDym({ index, reading: await api.normalizeLatin(text, set.id, index) });
+    } catch (e) {
+      setError(t(errorKey(e)));
+    } finally {
+      setChecking(null);
+    }
+  };
+
+  const runCheck = async (index: number, answer: string, typed?: string) => {
+    if (!set) return;
+    setChecking(index);
+    setError('');
+    try {
+      const r: CheckResult = await api.checkExercise(set.id, index, answer, lang, typed);
       setResults((prev) => ({ ...prev, [index]: r }));
+      setTypedLatin((prev) => ({ ...prev, [index]: Boolean(typed) }));
       setStatus((s) => (s ? { ...s, checksUsedToday: s.checksAllowed - r.checksLeft } : s));
     } catch (e: any) {
       setError(t(errorKey(e)));
@@ -217,9 +243,17 @@ export default function AIExercisesScreen() {
                     <Text style={styles.resultTitle}>{r.verdict === 'correct' ? `✓ ${t('aiCorrect')}` : r.verdict === 'almost' ? t('aiAlmost') : t('aiWrong')}</Text>
                     {r.corrections.map((c) => (
                       <View key={`${c.said}-${c.corrected}`} style={{ marginTop: 6 }}>
-                        <Text style={styles.correction}>
-                          <Text style={styles.said}>{c.said}</Text> → <Text style={styles.fixed}>{c.corrected}</Text>
-                        </Text>
+                        {/* Typed in Latin: always both scripts. Otherwise as chosen in Settings. */}
+                        {(typedLatin[i] || showScript !== 'latin') ? (
+                          <Text style={styles.correction}>
+                            <Text style={styles.said}>{c.said}</Text> → <Text style={styles.fixed}>{c.corrected}</Text>
+                          </Text>
+                        ) : null}
+                        {(typedLatin[i] || showScript !== 'cyrillic') && c.saidLatin ? (
+                          <Text style={styles.correction}>
+                            <Text style={styles.said}>{c.saidLatin}</Text> → <Text style={styles.fixed}>{c.correctedLatin}</Text>
+                          </Text>
+                        ) : null}
                         {c.explanation ? <Text style={styles.explanation}>{c.explanation}</Text> : null}
                       </View>
                     ))}
@@ -230,8 +264,10 @@ export default function AIExercisesScreen() {
                 {showAnswer ? (
                   <View style={styles.answerBox}>
                     <Text style={styles.answerLabel}>{t('aiGoodAnswer')}</Text>
-                    <Text style={styles.cardKazakh}>{item.answer}</Text>
-                    <Text style={styles.cardLatin}>{item.answerLatin}</Text>
+                    {showScript !== 'latin' ? <Text style={styles.cardKazakh}>{item.answer}</Text> : null}
+                    {showScript !== 'cyrillic' ? (
+                      <Text style={showScript === 'latin' ? styles.cardKazakh : styles.cardLatin}>{item.answerLatin}</Text>
+                    ) : null}
                   </View>
                 ) : (
                   <TouchableOpacity onPress={() => setRevealed((prev) => ({ ...prev, [i]: true }))}>
@@ -268,6 +304,34 @@ export default function AIExercisesScreen() {
           <View style={styles.bottomPadding} />
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Modal visible={dym !== null} transparent animationType="slide" onRequestClose={() => setDym(null)}>
+        <View style={styles.sheetBackdrop}>
+          {dym ? (
+            <View style={styles.sheet} accessibilityViewIsModal>
+              <Text style={styles.sheetLabel}>{t('aiDidYouMean')}</Text>
+              <Text style={styles.sheetLatin}>{dym.reading.latin}</Text>
+              <Text style={styles.sheetCyrillic}>{dym.reading.cyrillic}</Text>
+              {dym.reading.unsure ? <Notice text={t('aiLatinUnsure')} /> : null}
+              <View style={styles.sheetRow}>
+                <TouchableOpacity
+                  style={[styles.checkBtn, styles.sheetBtn]}
+                  onPress={() => {
+                    const { index, reading } = dym;
+                    setDym(null);
+                    runCheck(index, reading.cyrillic, reading.typed);
+                  }}
+                >
+                  <Text style={styles.checkBtnText}>{t('aiYesCheck')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.secondaryBtn, styles.sheetBtn]} onPress={() => setDym(null)}>
+                  <Text style={styles.secondaryBtnText}>{t('aiEdit')}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -432,5 +496,15 @@ const styles = StyleSheet.create({
   checkLabel: { flex: 1, color: '#fff', fontSize: 15, lineHeight: 21 },
 
   footNote: { color: '#6b7280', fontSize: 12, textAlign: 'center', marginTop: 4 },
+
+  sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000088' },
+  sheet: { backgroundColor: '#1a1a2e', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32, borderWidth: 1, borderColor: '#2d2d4e' },
+  sheetLabel: { color: '#94a3b8', fontSize: 13, fontWeight: '600', marginBottom: 6 },
+  sheetLatin: { color: '#ffffff', fontSize: 20, fontWeight: '700' },
+  sheetCyrillic: { color: '#a78bfa', fontSize: 17, marginTop: 4, marginBottom: 16 },
+  sheetRow: { flexDirection: 'row', gap: 10 },
+  sheetBtn: { flex: 1, marginBottom: 0, paddingVertical: 14 },
+  secondaryBtn: { borderRadius: 12, borderWidth: 1, borderColor: '#a78bfa', alignItems: 'center', justifyContent: 'center' },
+  secondaryBtnText: { color: '#a78bfa', fontWeight: '700', fontSize: 15 },
   bottomPadding: { height: 40 },
 });

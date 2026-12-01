@@ -57,8 +57,17 @@ export const api = {
   exerciseConsent: () => call('POST', '/api/exercises/consent', { age16Confirmed: true, aiProcessing: true }),
   /** topic: greetings|travel|food|business|family; level: beginner|intermediate; lang: en|ru → { set } */
   exerciseSet: (topic, level, lang) => call('POST', '/api/exercises/sets', { topic, level, lang }),
-  /** → { verdict: correct|almost|wrong, corrections, comment, answer, answerLatin, checksLeft } */
-  checkExercise: (setId, index, answer, lang) => call('POST', '/api/exercises/check', { setId, index, answer, lang }),
+  /**
+   * → { verdict: correct|almost|wrong, corrections (with saidLatin, correctedLatin), comment, answer, answerLatin, checksLeft }
+   * typed: the Latin text the learner typed, when `answer` is its confirmed Cyrillic ("Did you mean").
+   */
+  checkExercise: (setId, index, answer, lang, typed) =>
+    call('POST', '/api/exercises/check', { setId, index, answer, lang, ...(typed ? { typed } : {}) }),
+  /**
+   * "Did you mean": reads Kazakh typed in Latin letters as Cyrillic, without correcting it.
+   * Free for the learner (not one of the 5 checks). → { typed, cyrillic, latin, words, unsure, usedModel }
+   */
+  normalizeLatin: (text, setId, index) => call('POST', '/api/latin/normalize', { text, setId, index }),
   /** reason: wrong|offensive|other */
   reportExercise: (setId, index, reason) => call('POST', '/api/exercises/report', { setId, index, reason }),
 };

@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
-  SafeAreaView, StatusBar, Switch, Platform,
+  SafeAreaView, StatusBar, Switch, Platform, ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLanguage } from '../utils/i18n';
+import { INPUT_SCRIPTS, SHOW_SCRIPTS, useScriptPrefs } from '../utils/scripts';
 import {
   getNotificationSettings,
   saveNotificationSettings,
@@ -24,6 +25,8 @@ export default function SettingsScreen() {
   const [minute, setMinute]     = useState(0);
   const [saved, setSaved]       = useState(false);
   const [permDenied, setPermDenied] = useState(false);
+  // Kazakh script preferences are saved as soon as they are tapped (no Save button needed).
+  const { inputScript, showScript, setInputScript, setShowScript } = useScriptPrefs();
 
   // Load saved settings on mount
   useEffect(() => {
@@ -95,7 +98,7 @@ export default function SettingsScreen() {
         <View style={styles.headerSpacer} />
       </View>
 
-      <View style={styles.content}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content}>
 
         {/* ── Notifications section ── */}
         <Text style={styles.sectionLabel}>{t('notifications')}</Text>
@@ -171,7 +174,35 @@ export default function SettingsScreen() {
           <Text style={styles.savedText}>✓ {t('settingsSaved')}</Text>
         )}
 
-      </View>
+        {/* ── Kazakh letters: how I type, how answers are shown ── */}
+        <Text style={[styles.sectionLabel, { marginTop: 28 }]}>{t('scriptSection')}</Text>
+        <View style={styles.card}>
+          <Text style={styles.toggleTitle}>{t('inputScriptTitle')}</Text>
+          <View style={styles.pillRow}>
+            {INPUT_SCRIPTS.map((v: string) => (
+              <TouchableOpacity key={v} style={[styles.pill, inputScript === v && styles.pillActive]} onPress={() => setInputScript(v)} accessibilityState={{ selected: inputScript === v }}>
+                <Text style={[styles.pillText, inputScript === v && styles.pillTextActive]}>
+                  {t(v === 'auto' ? 'inputAuto' : v === 'cyrillic' ? 'inputCyrillic' : 'inputLatin')}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <Text style={styles.toggleSubtitle}>{t('inputScriptNote')}</Text>
+          <View style={styles.divider} />
+          <Text style={styles.toggleTitle}>{t('showScriptTitle')}</Text>
+          <View style={styles.pillRow}>
+            {SHOW_SCRIPTS.map((v: string) => (
+              <TouchableOpacity key={v} style={[styles.pill, showScript === v && styles.pillActive]} onPress={() => setShowScript(v)} accessibilityState={{ selected: showScript === v }}>
+                <Text style={[styles.pillText, showScript === v && styles.pillTextActive]}>
+                  {t(v === 'cyrillic' ? 'showCyrillic' : v === 'latin' ? 'showLatin' : 'showBoth')}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <Text style={styles.toggleSubtitle}>{t('showScriptNote')}</Text>
+        </View>
+
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -199,10 +230,15 @@ const styles = StyleSheet.create({
   headerSpacer: { width: 60 },
 
   content: {
-    flex: 1,
     paddingHorizontal: 20,
     paddingTop: 8,
+    paddingBottom: 40,
   },
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10, marginBottom: 8 },
+  pill: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: '#2a2a4a', backgroundColor: '#0f0f1a' },
+  pillActive: { borderColor: '#a78bfa', backgroundColor: '#2e1f5e' },
+  pillText: { color: '#9ca3af', fontSize: 14, fontWeight: '500' },
+  pillTextActive: { color: '#a78bfa', fontWeight: '700' },
 
   sectionLabel: {
     color: '#a78bfa',
